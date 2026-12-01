@@ -1,7 +1,7 @@
 {
-  "name": "remote-caller",
-  "version": "1.0.0",
-  "description": "小爱音箱趣味互动插件。让智能音箱秒变'家庭对讲机'和'整蛊神器'！",
+  "name": "iwebplayer",
+  "version": "1.5.3",
+  "description": "适配iPhone的Web播放器，PWA模式下媲美原生APP。自带歌词刮削，倍速播放，记忆续播，自建歌单，多重排序，调用LXMusic插件、WebDAV插件，推送小爱音箱……",
   "private": true,
   "scripts": {
     "build": "songloft-plugin build",
@@ -10,9 +10,8 @@
     "publish:release": "songloft-plugin publish"
   },
   "devDependencies": {
-    "@songloft/plugin-sdk": "^2.18.0",
-    "@songloft/client-sdk": "^2.18.0",
-    "@songloft/plugin-builder": "^2.18.0",
+    "@songloft/plugin-sdk": "^2.0.0-alpha.1",
+    "@songloft/plugin-builder": "^2.0.0-alpha.1",
     "typescript": "^5.7.0"
   }
 }
