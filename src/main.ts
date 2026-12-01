@@ -13,7 +13,7 @@ export async function broadcastWebDavConfig(key: string, value: any) {
 
     if (key === 'iwebplayer.webdav') {
         exportKey = 'webdav_config'; // 转换对外别名
-    } else if (!key.startsWith('webdav_lib_')) {
+    } else if (!key.startsWith('webdav_lib_') && key !== 'lxmusic_source_urls') {
         return; // 拦截 iwebplayer.config, iwebplayer.lxmusic 等私密数据
     }
 
@@ -286,11 +286,14 @@ router.get('/store', async (req) => {
 
 router.post('/store', async (req) => {
     try {
-        let bodyStr = req.body;
-        if (typeof bodyStr !== 'string') {
-            bodyStr = String(bodyStr);
+        let bodyStr = '';
+        if (typeof req.body === 'string') {
+            bodyStr = req.body;
+        } else if (req.body) {
+            const TD = (globalThis as any).TextDecoder;
+            bodyStr = TD ? new TD('utf-8').decode(req.body as Uint8Array) : String.fromCharCode.apply(null, Array.from(req.body as Uint8Array));
         }
-        const body = JSON.parse(bodyStr);
+        const body = JSON.parse(bodyStr || '{}');
 
         const key = body.key;
         const value = body.value;
@@ -304,8 +307,8 @@ router.post('/store', async (req) => {
             throw new Error("存储引擎不支持写入");
         }
 
-        // 🌟 核心升级：无论是老版的 webdav_ 还是新版的 iwp_webdav，统统广播给小爱音箱插件！
-        if (key.startsWith('webdav_') || key === 'iwebplayer.webdav' || key.startsWith('iwebplayer.')) {
+        // 🌟 核心升级：支持 WebDAV 与 LXMusic 源 URL 映射同步广播给小爱音箱插件
+        if (key.startsWith('webdav_') || key === 'iwebplayer.webdav' || key.startsWith('iwebplayer.') || key === 'lxmusic_source_urls') {
             broadcastWebDavConfig(key, value);
         }
 
@@ -332,7 +335,7 @@ router.delete('/store', async (req) => {
         }
 
         // 🌟 核心修复：给语音助手发送真正的 delete 物理删除指令，而不是覆盖为空！
-        if (key.startsWith('webdav_') || key === 'iwebplayer.webdav' || key.startsWith('iwebplayer.')) {
+        if (key.startsWith('webdav_') || key === 'iwebplayer.webdav' || key.startsWith('iwebplayer.') || key === 'lxmusic_source_urls') {
             let exportKey = key;
             if (key === 'iwebplayer.webdav') exportKey = 'webdav_config'; // 处理别名转换
 
