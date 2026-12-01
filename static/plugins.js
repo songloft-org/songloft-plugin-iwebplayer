@@ -133,25 +133,94 @@
     };
 
     /* ==========================================
-     * 3. 插件网络请求与生命周期管理
+     * 3. 插件网络请求与生命周期管理（含 URL 映射同步）
      * ========================================== */
+    const LX_SOURCE_URLS_KEY = 'lxmusic_source_urls';
+    let lxSourceUrls = {};
+
+    async function loadLxSourceUrls() {
+        try {
+            const res = await fetch(`/api/v1/jsplugin/iwebplayer/store?key=${LX_SOURCE_URLS_KEY}`);
+            if (res.ok) {
+                const resJson = await res.json();
+                if (resJson && resJson.data && resJson.data !== 'null' && resJson.data !== '[]') {
+                    const parsed = typeof resJson.data === 'string' ? JSON.parse(resJson.data) : resJson.data;
+                    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                        lxSourceUrls = parsed;
+                        return;
+                    }
+                }
+            }
+        } catch (e) {}
+        lxSourceUrls = {};
+    }
+
+    async function saveLxSourceUrls() {
+        try {
+            await fetch('/api/v1/jsplugin/iwebplayer/store', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    key: LX_SOURCE_URLS_KEY,
+                    value: JSON.stringify(lxSourceUrls)
+                })
+            });
+        } catch (e) {
+            console.warn('保存 LXMusic 源 URL 映射失败:', e);
+        }
+    }
+    function copySourceUrl(text) {
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', '');
+            ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+            document.body.appendChild(ta);
+            ta.select();
+            ta.setSelectionRange(0, text.length);
+            const ok = document.execCommand('copy');
+            document.body.removeChild(ta);
+            if (ok) return Promise.resolve(true);
+        } catch (e) {}
+
+        if (navigator.clipboard && window.isSecureContext) {
+            return navigator.clipboard.writeText(text).then(() => true).catch(() => false);
+        }
+        return Promise.resolve(false);
+    }
+
     // 获取并渲染 LXMusic 插件列表
     window.loadLxPlugins = async function() {
         const ul = document.getElementById('plugin-list-ul');
-        const importBtnWrap = document.getElementById('btn-import-plugin')?.parentElement;
+        const importBtnWrap = document.getElementById('lx-import-box') || document.getElementById('btn-import-plugin')?.parentElement;
         if (!ul) return;
 
         ul.innerHTML = '<div style="padding: 20px; text-align: center; color: var(--text-sub); font-size: 13px;">正在加载源脚本...</div>';
         if (importBtnWrap) importBtnWrap.style.display = 'block';
 
         try {
-            const res = await fetch('/api/v1/jsplugin/lxmusic/api/sources');
+            const [res] = await Promise.all([
+                fetch('/api/v1/jsplugin/lxmusic/api/sources'),
+                loadLxSourceUrls()
+            ]);
             if (!res.ok) throw new Error("Plugin not found");
 
             const resJson = await res.json();
             if (resJson.code === 0 && resJson.data && resJson.data.list) {
                 ul.innerHTML = '';
                 const list = resJson.data.list;
+
+                // 🌟 自动清理孤儿 URL 记录（例如在其它页面手动删掉了源）
+                const validIds = new Set(list.map(p => p.id));
+                let urlsChanged = false;
+                Object.keys(lxSourceUrls).forEach(id => {
+                    if (!validIds.has(id)) {
+                        delete lxSourceUrls[id];
+                        urlsChanged = true;
+                    }
+                });
+                if (urlsChanged) saveLxSourceUrls();
+
                 if (list.length === 0) {
                     ul.innerHTML = '<div style="padding: 20px; text-align: center; color: var(--text-sub); font-size: 13px;">暂未导入任何源脚本</div>';
                     return;
@@ -163,6 +232,16 @@
                         return `<span class="pl-status-tag" style="color: var(--text-sub); border-color: var(--border); background: var(--bg-color); margin: 0;">${pName}</span>`;
                     }).join('');
 
+                    const sourceUrl = lxSourceUrls[plugin.id];
+                    const hasUrl = typeof sourceUrl === 'string' && /^https?:\/\//i.test(sourceUrl);
+                    const safeUrlTitle = hasUrl ? sourceUrl.replace(/"/g, '&quot;') : '';
+
+                    const refreshBtnHtml = hasUrl ? `
+                      <button class="edit-pl-icon-btn btn-refresh-source" title="点击复制并更新源: ${safeUrlTitle}" style="width: 32px; height: 32px; border-radius: 8px; background: rgba(236, 72, 153, 0.12); color: var(--primary);">
+                        <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+                      </button>
+                    ` : '';
+
                     const li = document.createElement('li');
                     li.className = 'edit-pl-item';
                     li.style.cssText = 'padding: 12px 18px; min-height: 68px; position: relative; overflow: hidden;';
@@ -171,16 +250,17 @@
                         <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px;">
                           <div style="display: flex; align-items: center; gap: 6px; overflow: hidden;">
                             <div style="font-size: 15px; font-weight: bold; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${plugin.name}</div>
-                            <div style="font-size: 11px; font-weight: 600; color: var(--primary); background: rgba(236, 72, 153, 0.1); padding: 2px 6px; border-radius: 6px; flex-shrink: 0;">${plugin.version}</div>
+                            <div style="font-size: 11px; font-weight: 600; color: var(--primary); background: rgba(236, 72, 153, 0.1); padding: 2px 6px; border-radius: 6px; flex-shrink: 0;">${plugin.version || ''}</div>
                           </div>
                           <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">${tagsHtml}</div>
                         </div>
                         <div class="edit-pl-actions" style="margin-left: 12px;">
+                          ${refreshBtnHtml}
                           <label class="ios-switch" style="position: relative; display: inline-block; width: 44px; height: 24px;">
                             <input type="checkbox" class="toggle-plugin" ${plugin.enabled ? 'checked' : ''} style="opacity: 0; width: 0; height: 0;">
                             <span class="slider round"></span>
                           </label>
-                          <button class="edit-pl-icon-btn btn-trash" style="width: 32px; height: 32px; border-radius: 8px; margin-left: 8px; background: #6b7280; color: #fff;">
+                          <button class="edit-pl-icon-btn btn-trash" style="width: 32px; height: 32px; border-radius: 8px; background: #6b7280; color: #fff;" title="删除">
                             <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                           </button>
                         </div>
@@ -207,6 +287,63 @@
                         } catch(err) { window.showToast("状态修改失败"); e.target.checked = !isEnabled; }
                     });
 
+                    // 🌟 URL 源一键复制链接并在线更新
+                    const refreshBtn = li.querySelector('.btn-refresh-source');
+                    if (refreshBtn) {
+                        refreshBtn.addEventListener('click', async () => {
+                            const targetUrl = lxSourceUrls[plugin.id];
+                            if (!targetUrl) { window.showToast("⚠️ 未找到该源的导入链接"); return; }
+
+                            // 第一时间同步写入剪贴板（保证 iOS 手势上下文不丢失）
+                            const copied = await copySourceUrl(targetUrl);
+                            const copyPrefix = copied ? '📋 已复制链接 · ' : '';
+
+                            const svgEl = refreshBtn.querySelector('svg');
+                            if (svgEl) svgEl.style.animation = 'rotate-cover 1s linear infinite';
+                            refreshBtn.style.pointerEvents = 'none';
+                            window.showToast(`⏳ ${copyPrefix}正在更新源脚本...`, true);
+
+                            try {
+                                const r = await fetch('/api/v1/jsplugin/lxmusic/api/sources/import-url', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ url: targetUrl })
+                                });
+
+                                if (r.ok) {
+                                    const data = await r.json();
+                                    if (data.code === 0) {
+                                        const newId = data.data?.id;
+                                        const newVer = data.data?.version || '';
+                                        const oldVer = plugin.version || '';
+
+                                        if (newId && newId !== plugin.id) {
+                                            lxSourceUrls[newId] = targetUrl;
+                                            await saveLxSourceUrls();
+                                        }
+
+                                        if (oldVer && newVer && oldVer !== newVer) {
+                                            window.showToast(`✅ ${copyPrefix}更新成功: ${oldVer} ➔ ${newVer}`);
+                                        } else {
+                                            window.showToast(`✅ ${copyPrefix}刷新成功${newVer ? ` (${newVer})` : ''}`);
+                                        }
+                                        await window.loadLxPlugins();
+                                        return;
+                                    } else {
+                                        window.showToast(`❌ ${copyPrefix}刷新失败: ${data.msg || '未知错误'}`);
+                                    }
+                                } else {
+                                    window.showToast(`❌ ${copyPrefix}刷新失败，源链接可能已失效`);
+                                }
+                            } catch (err) {
+                                window.showToast(`❌ ${copyPrefix}网络异常，更新失败`);
+                            } finally {
+                                if (svgEl) svgEl.style.animation = '';
+                                refreshBtn.style.pointerEvents = 'auto';
+                            }
+                        });
+                    }
+
                     const normalView = li.querySelector('.plugin-normal-view');
                     const deleteView = li.querySelector('.plugin-delete-view');
                     li.querySelector('.btn-trash').addEventListener('click', () => {
@@ -220,8 +357,16 @@
                         try {
                             const delRes = await fetch(`/api/v1/jsplugin/lxmusic/api/sources?id=${encodeURIComponent(plugin.id)}`, { method: 'DELETE' });
                             const delJson = await delRes.json();
-                            if(delJson.code === 0) { window.showToast("✅ 删除成功"); window.loadLxPlugins(); }
-                            else { window.showToast("❌ 删除失败: " + delJson.msg); }
+                            if (delJson.code === 0) {
+                                if (lxSourceUrls[plugin.id]) {
+                                    delete lxSourceUrls[plugin.id];
+                                    await saveLxSourceUrls();
+                                }
+                                window.showToast("✅ 删除成功");
+                                window.loadLxPlugins();
+                            } else {
+                                window.showToast("❌ 删除失败: " + delJson.msg);
+                            }
                         } catch(err) { window.showToast("网络异常"); }
                     });
                     ul.appendChild(li);
@@ -263,33 +408,26 @@
 
                             // 2. 三路分流判定
                             if (pInfo.type === 3) {
-                                // 提取洛雪的具体版本号进行数学比对
                                 const isSupported = window.compareVersion && window.compareVersion(pInfo.version, '3.7.8') >= 0;
 
                                 if (!isSupported) {
-                                    // 🛤️ 分支 B：3.x 版本，但低于 3.7.8 (不支持音质设置)
                                     if (warningEl) warningEl.style.display = 'block';
-                                    return; // 拦截，不再发请求
+                                    return;
                                 } else {
-                                    // 🛤️ 分支 C：3.x 版本，且 >= 3.7.8 (支持，走全量拉取+局部修改+全量回写)
                                     if (warningEl) warningEl.style.display = 'none';
                                     window.showToast("⏳ 正在应用音质设置...", true);
 
                                     try {
-                                        // 步骤 1：拉取全量配置
                                         const res = await fetch('/api/v1/jsplugin/lxmusic/api/settings');
                                         if (res.ok) {
                                             const resJson = await res.json();
                                             if (resJson.code === 0 && resJson.data) {
                                                 const settingsData = resJson.data;
-
-                                                // 步骤 2：局部精确修改
                                                 settingsData.enablePlayQuality = true;
                                                 settingsData.playQuality = selectedQuality;
                                                 settingsData.enableHostQuality = true;
                                                 settingsData.hostQuality = selectedQuality;
 
-                                                // 步骤 3：全量写回
                                                 const postRes = await fetch('/api/v1/jsplugin/lxmusic/api/settings', {
                                                     method: 'POST',
                                                     headers: { 'Content-Type': 'application/json' },
@@ -312,8 +450,6 @@
                                     }
                                 }
                             } else {
-                                // 🛤️ 分支 A：2026.x 或 2.x 版本
-                                // 旧版本会在播放时才发旧版 POST，所以在这里只需隐藏警告框并提示成功
                                 if (warningEl) warningEl.style.display = 'none';
                                 window.showToast(`✅ 优先音质已设为: ${qualityText}`);
                             }
@@ -323,28 +459,100 @@
             });
         }
 
-        // 导入脚本本地文件
+        // 1. 导入脚本本地文件
         const importBtn = document.getElementById('btn-import-plugin');
         const importInput = document.getElementById('plugin-upload-input');
         if (importBtn && importInput) {
             importBtn.addEventListener('click', () => importInput.click());
             importInput.addEventListener('change', async (e) => {
                 const file = e.target.files[0];
-                if(!file) return;
+                if (!file) return;
                 const formData = new FormData();
                 formData.append('file', file);
-                window.showToast("⏳ 正在上传解析...");
+                window.showToast("⏳ 正在上传解析...", true);
                 try {
                     const res = await fetch('/api/v1/jsplugin/lxmusic/api/sources/import', { method: 'POST', body: formData });
                     const data = await res.json();
-                    if(data.code === 0) {
+                    if (data.code === 0) {
                         window.showToast("✅ 脚本导入成功！");
                         window.loadLxPlugins();
                     } else {
-                        window.showToast("❌ 导入失败: " + data.msg);
+                        window.showToast("❌ 导入失败: " + (data.msg || '格式错误'));
                     }
                 } catch(err) { window.showToast("❌ 网络异常，上传失败"); }
                 importInput.value = '';
+            });
+        }
+
+        // 2. 🌟 从 URL 链接导入源脚本
+        const urlToggleBtn = document.getElementById('btn-import-plugin-url');
+        const urlPanel = document.getElementById('lx-url-import-panel');
+        const urlInput = document.getElementById('lx-plugin-url-input');
+        const urlCancelBtn = document.getElementById('btn-lx-url-cancel');
+        const urlConfirmBtn = document.getElementById('btn-lx-url-confirm');
+
+        if (urlToggleBtn && urlPanel && urlInput) {
+            urlToggleBtn.addEventListener('click', () => {
+                const isHidden = urlPanel.style.display === '' || urlPanel.style.display === 'none';
+                urlPanel.style.display = isHidden ? 'flex' : 'none';
+                if (isHidden) setTimeout(() => urlInput.focus(), 50);
+            });
+
+            urlCancelBtn?.addEventListener('click', () => {
+                urlPanel.style.display = 'none';
+                urlInput.value = '';
+            });
+
+            const doImportFromUrl = async () => {
+                const targetUrl = urlInput.value.trim();
+                if (!targetUrl) { window.showToast("⚠️ 请输入源脚本 URL 链接"); return; }
+                if (!/^https?:\/\//i.test(targetUrl)) { window.showToast("⚠️ 链接需以 http:// 或 https:// 开头"); return; }
+
+                urlConfirmBtn.style.pointerEvents = 'none';
+                urlConfirmBtn.style.opacity = '0.6';
+                window.showToast("⏳ 正在拉取并导入源脚本...", true);
+
+                try {
+                    const res = await fetch('/api/v1/jsplugin/lxmusic/api/sources/import-url', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ url: targetUrl })
+                    });
+
+                    if (res.status === 404) {
+                        window.showToast("❌ 当前洛雪插件版本不支持 URL 导入");
+                        return;
+                    }
+
+                    if (res.ok) {
+                        const data = await res.json();
+                        if (data.code === 0) {
+                            await loadLxSourceUrls();
+                            if (data.data?.id) {
+                                lxSourceUrls[data.data.id] = targetUrl;
+                                await saveLxSourceUrls();
+                            }
+                            urlInput.value = '';
+                            urlPanel.style.display = 'none';
+                            window.showToast(`✅ 源 [${data.data?.name || '脚本'}] 导入成功！`);
+                            window.loadLxPlugins();
+                        } else {
+                            window.showToast(`❌ 导入失败: ${data.msg || '未知错误'}`);
+                        }
+                    } else {
+                        window.showToast("❌ 拉取失败，请检查链接是否可访问");
+                    }
+                } catch (err) {
+                    window.showToast("❌ 导入过程发生网络异常");
+                } finally {
+                    urlConfirmBtn.style.pointerEvents = 'auto';
+                    urlConfirmBtn.style.opacity = '1';
+                }
+            };
+
+            urlConfirmBtn?.addEventListener('click', doImportFromUrl);
+            urlInput.addEventListener('keypress', (e) => {
+                if (e.key === 'Enter') { e.preventDefault(); doImportFromUrl(); }
             });
         }
 
