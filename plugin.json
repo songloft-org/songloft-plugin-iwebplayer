@@ -1,24 +1,18 @@
 {
   "$schema": "https://raw.githubusercontent.com/songloft-org/plugin-toolchain/main/schemas/plugin.schema.json",
-  "name": "iWebPlayer",
-  "version": "1.5.2",
-  "description": "适配iPhone的Web播放器，PWA模式下媲美原生APP。自带歌词刮削，倍速播放，记忆续播，自建歌单，多重排序，调用LXMusic插件、WebDAV插件，推送小爱音箱……",
+  "name": "远程呼唤",
+  "version": "1.0.0",
+  "description": "小爱音箱趣味互动插件。让智能音箱秒变'家庭对讲机'和'整蛊神器'！",
   "author": "birdstudy-nj",
-  "homepage": "https://github.com/songloft-org/songloft-plugin-iwebplayer",
+  "homepage": "https://github.com/birdstudy-nj/songloft-remote-caller",
   "license": "Apache-2.0",
-  "icon": "icon.svg",
-  "entryPath": "iwebplayer",
+  "icon": "icon.png",
+  "entryPath": "remote-caller",
   "main": "main.js",
-  "minHostVersion": "2.6.3",
-  "permissions": [
-    "songs.read",
-    "playlists.*",
-    "storage",
-    "inter-plugin"
-  ],
-  "staticHash": false,
+  "minHostVersion": "1.3.0",
+  "permissions": ["storage","fs","command"],
+  "updateUrl": "https://raw.githubusercontent.com/birdstudy-nj/songloft-remote-caller/main/plugin.json",
+  "download_url": "https://github.com/birdstudy-nj/songloft-remote-caller/releases/download/v1.0.0/remote-caller.jsplugin.zip",
   "entryHash": "",
-  "zipHash": "",
-  "updateUrl": "https://raw.githubusercontent.com/songloft-org/songloft-plugin-iwebplayer/main/plugin.json",
-  "download_url": "https://github.com/songloft-org/songloft-plugin-iwebplayer/releases/download/v1.5.2/iwebplayer.jsplugin.zip"
+  "zipHash": ""
 }
