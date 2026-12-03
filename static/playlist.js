@@ -140,12 +140,13 @@
     };
 
     // 🌟 批量加入：多通道混合处理
-    window.executeBulkAdd = async function(targetPlaylist) {
-        if (!window.songList || window.songList.length === 0) return;
+    window.executeBulkAdd = async function(targetPlaylist, sourceList) {
+        const sourceSongs = Array.isArray(sourceList) ? sourceList : window.songList;
+        if (!sourceSongs || sourceSongs.length === 0) return;
 
-        const localSongIds = window.songList.filter(s => !s._isOnlineObj).map(s => s.id).filter(Boolean);
-        const davSongs = window.songList.filter(s => s._isOnlineObj && s.plugin_entry_path === 'dav');
-        const lxSongs = window.songList.filter(s => s._isOnlineObj && s.plugin_entry_path !== 'dav').map(s => {
+        const localSongIds = sourceSongs.filter(s => !s._isOnlineObj).map(s => s.id).filter(Boolean);
+        const davSongs = sourceSongs.filter(s => s._isOnlineObj && s.plugin_entry_path === 'dav');
+        const lxSongs = sourceSongs.filter(s => s._isOnlineObj && s.plugin_entry_path !== 'dav').map(s => {
             const payload = { ...s.source_data };
             payload.quality = window.getBestLxQuality(payload, window.getLxQuality());
             return payload;
@@ -244,7 +245,7 @@
                   <span class="edit-pl-name-text">${displayName} <span style="opacity: 0.6; font-size: 14px; font-weight: normal; margin-left: 2px;">(${songCount})</span></span>
                 </div>
                 <div class="edit-pl-actions">
-                  <button class="edit-pl-icon-btn rename" style="background: var(--primary);" title="重命名"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg></button>
+                  <button class="edit-pl-icon-btn rename" style="background: var(--primary);" title="编辑（名称 / 父歌单）"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg></button>
                   <button class="edit-pl-icon-btn delete" title="删除"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>
                 </div>
               </div>
@@ -264,8 +265,9 @@
             li.style.overflow = 'hidden';
 
             // 💡 辅助：获取歌单ID
+            const getPl = (name) => (window.playlistMeta || []).find(p => p.name === name) || null;
             const getPlId = (name) => {
-                const pl = window.playlistMeta?.find(p => p.name === name);
+                const pl = getPl(name);
                 return pl ? pl.id : null;
             };
 
@@ -273,32 +275,42 @@
                 li.style.backgroundColor = 'var(--bg-color)';
                 li.innerHTML = `
                   <input type="text" class="edit-pl-inline-input" value="${displayName}">
+                  <span style="font-size:12px; color:var(--text-sub); margin:0 4px;">父歌单</span>
+                  <select class="edit-pl-inline-parent" style="max-width:40%; background:var(--card-bg); color:var(--text-main); border:1px solid var(--border); border-radius:6px; padding:4px;"></select>
                   <div class="edit-pl-actions">
                     <button class="edit-pl-text-btn edit-pl-cancel">取消</button>
                     <button class="edit-pl-text-btn edit-pl-confirm-rename">保存</button>
                   </div>
                 `;
                 const inputEl = li.querySelector('.edit-pl-inline-input');
+                const parentSel = li.querySelector('.edit-pl-inline-parent');
+                const curPl = getPl(k);
+                if (parentSel && window.PlaylistTree) {
+                    window.PlaylistTree.fillParentOptions(parentSel, curPl && curPl.id, curPl && curPl.parent_id);
+                }
                 inputEl.focus(); inputEl.select();
                 li.querySelector('.edit-pl-cancel').addEventListener('click', window.renderEditPlaylistItems);
 
                 li.querySelector('.edit-pl-confirm-rename').addEventListener('click', async () => {
                     const newName = inputEl.value.trim();
-                    if (!newName || newName === displayName) { window.renderEditPlaylistItems(); return; }
+                    if (!newName) { window.showToast("歌单名称不能为空哦"); return; }
 
                     const plId = getPlId(k);
                     if (!plId) return;
+                    const parentId = window.PlaylistTree
+                        ? window.PlaylistTree.parseParentId(parentSel && parentSel.value)
+                        : null;
 
-                    window.showToast("⏳ 正在重命名...");
+                    window.showToast("⏳ 正在保存...");
                     try {
                         const res = await fetch(`/api/v1/playlists/${plId}`, {
                             method: 'PUT',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ name: newName })
+                            body: JSON.stringify({ name: newName, parent_id: parentId })
                         });
 
                         if (res.ok) {
-                            window.showToast("🎉 重命名成功！");
+                            window.showToast("🎉 保存成功！");
                             if (window.currentPlaylist === k) window.currentPlaylist = newName;
                             if (window.reloadGlobalData) await window.reloadGlobalData();
                             if (window.initPlaylistDropdown) window.initPlaylistDropdown();
@@ -492,6 +504,15 @@
         const playlistContainer = document.getElementById('playlist-container');
         if (!playlistOpts || !playlistVal || !playlistContainer) return;
 
+        // 🌟 嵌套歌单：首次异步拉取层级树，拿到后只重绘一次下拉框
+        if (window.PlaylistTree && typeof window.PlaylistTree.ensureLoaded === 'function') {
+            window.PlaylistTree.ensureLoaded().then(changed => {
+                if (changed && document.getElementById('playlist-opts') === playlistOpts) {
+                    window.initPlaylistDropdown();
+                }
+            }).catch(() => {});
+        }
+
         playlistOpts.innerHTML = '';
         const uniqueBaseNames = new Set();
         Object.keys(window.allPlaylists).forEach(k => {
@@ -518,12 +539,29 @@
             defaultKey = Object.keys(window.allPlaylists).find(k => k !== '收藏' && k !== '全部') || Object.keys(window.allPlaylists)[0];
         }
 
-        const createOpt = (key, targetContainer) => {
+        const createOpt = (key, targetContainer, treeInfo) => {
             const li = document.createElement('li');
             li.className = 'select-option';
             li.dataset.key = key;
 
             li.innerHTML = window.formatPlaylistTextWithTags(key, window.getMergedSongList(key).length);
+
+            // 🌟 树形层级：缩进 + 折叠开关
+            if (treeInfo && treeInfo.depth > 0) {
+                li.style.paddingLeft = (16 + Math.min(treeInfo.depth, 6) * 14) + 'px';
+            }
+            if (treeInfo && treeInfo.hasChildren && treeInfo.id != null) {
+                const toggle = document.createElement('span');
+                toggle.textContent = treeInfo.collapsed ? '▸' : '▾';
+                toggle.title = treeInfo.collapsed ? '展开子歌单' : '折叠子歌单';
+                toggle.style.cssText = 'display:inline-block; width:16px; margin-right:2px; color:var(--primary); cursor:pointer;';
+                toggle.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    window.PlaylistTree.toggle(treeInfo.id);
+                    if (window.initPlaylistDropdown) window.initPlaylistDropdown();
+                });
+                li.insertBefore(toggle, li.firstChild);
+            }
 
             li.addEventListener('click', async (e) => {
                 e.stopPropagation();
@@ -715,8 +753,11 @@
         });
 
         if (customKeys.length > 0) {
-
-            customKeys.forEach(key => createOpt(key));
+            // 🌟 用服务端 tree 的前序顺序渲染；折叠节点的后代由 orderKeys 自动隐藏
+            const orderedCustom = window.PlaylistTree && typeof window.PlaylistTree.orderKeys === 'function'
+                ? window.PlaylistTree.orderKeys(customKeys)
+                : customKeys.map(k => ({ name: k, depth: 0 }));
+            orderedCustom.forEach(info => createOpt(info.name, null, info));
         }
 
         if (localFolderKeys.length > 0) {
@@ -898,7 +939,14 @@
                 }
 
                 const conf = (isWebDavGrid || isWebDavSearchGrid) ? {} : window.getPlaylistConfig(pl.name);
+                const treeInfo = (window.PlaylistTree && typeof window.PlaylistTree.infoByName === 'function')
+                    ? window.PlaylistTree.infoByName(pl.name) : null;
                 let subText = `共 ${pl.song_count || 0} 首`;
+                if (treeInfo && treeInfo.depth > 0) subText = `子歌单 · ${subText}`;
+                const plSongs = window.getMergedSongList(pl.name);
+                if (plSongs && plSongs.length && typeof window.PlaylistTools === 'object') {
+                    subText += ` · 总时长 ${window.PlaylistTools.formatDuration(window.PlaylistTools.totalDuration(plSongs))}`;
+                }
                 if (conf.speedLocal && conf.speedLocal !== 1.0) subText += ` · ${window.formatSpeed(conf.speedLocal)}`;
                 if (conf.resumeLocal && conf.resumeLocal !== 'off') subText += ` · 续播`;
 
@@ -906,7 +954,7 @@
                 card.innerHTML = `
                   <img class="pl-cover-img" src="${window.defaultCover}" onerror="if(window.handlePlaylistCoverError) window.handlePlaylistCoverError(this, decodeURIComponent('${encodeURIComponent(pl.name)}'))" alt="cover">
                   <div class="pl-overlay">
-                    <div class="pl-name" style="display: flex; align-items: flex-start;">${nameIconHtml}<span style="flex: 1; min-width: 0; word-break: break-all;">${pl.name}</span></div>
+                    <div class="pl-name" style="display: flex; align-items: flex-start;">${nameIconHtml}<span style="flex: 1; min-width: 0; word-break: break-all;">${treeInfo && treeInfo.depth > 0 ? '└ ' : ''}${pl.name}</span></div>
                     <div class="pl-time">${subText}</div> </div>
                   <div class="pl-playcount">
                     <svg viewBox="0 0 24 24" width="10" height="10" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"></path></svg>
@@ -1563,6 +1611,333 @@
         } catch (e) {
             console.error("重载全局数据致命崩溃:", e);
             throw e;
+        }
+    };
+
+    // ============================================================
+    // 🌟 歌单分享 & 嵌套歌单（服务端 tree / shares API）
+    // 鉴权沿用 index.html 的全局 fetch 拦截器，这里只管发相对路径请求
+    // ============================================================
+
+    window.getServerBaseUrl = function() {
+        const custom = window.SERVER_BASE_URL;
+        const raw = (custom && String(custom).trim()) ||
+            (window.location && window.location.origin) || '';
+        return String(raw).replace(/\/+$/, '');
+    };
+
+    // 把服务端返回的 tree（可能不全）与本地 playlistMeta 合成一棵可渲染的树
+    window.normalizePlaylistTree = function(tree, meta) {
+        const metas = Array.isArray(meta) ? meta : [];
+        const nameById = new Map(metas.filter(p => p && p.id != null).map(p => [Number(p.id), p.name]));
+        const byId = new Map();
+        const roots = [];
+
+        (Array.isArray(tree) ? tree : []).forEach(raw => {
+            if (!raw || raw.id == null) return;
+            const node = {
+                id: Number(raw.id),
+                parent_id: raw.parent_id == null ? null : Number(raw.parent_id),
+                position: Number(raw.position) || 0,
+                children: [],
+                name: nameById.get(Number(raw.id)) || ''
+            };
+            byId.set(node.id, node);
+        });
+
+        byId.forEach(node => {
+            const parent = (node.parent_id != null && byId.has(node.parent_id)) ? byId.get(node.parent_id) : null;
+            if (parent) parent.children.push(node); else roots.push(node);
+        });
+
+        // 服务端树里没出现的自建歌单，按原顺序补成根节点，绝不让歌单凭空消失
+        metas.forEach(p => {
+            if (!p || p.id == null || byId.has(Number(p.id))) return;
+            const node = {
+                id: Number(p.id), parent_id: null, position: byId.size + roots.length,
+                children: [], name: p.name
+            };
+            byId.set(node.id, node);
+            roots.push(node);
+        });
+
+        const sortRec = nodes => {
+            nodes.sort((a, b) => (a.position - b.position) || String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN'));
+            nodes.forEach(n => sortRec(n.children));
+        };
+        sortRec(roots);
+        return roots;
+    };
+
+    // 前序遍历；折叠节点本身可见，但后代标记为 hidden
+    window.flattenPlaylistTree = function(tree, collapsed) {
+        const collapsedSet = collapsed instanceof Set
+            ? collapsed
+            : new Set((collapsed || []).map(id => Number(id)));
+        const out = [];
+        const walk = (nodes, depth, parentId, hidden) => {
+            (nodes || []).forEach(node => {
+                const isCollapsed = collapsedSet.has(Number(node.id));
+                out.push({
+                    id: node.id,
+                    name: node.name || '',
+                    parent_id: node.parent_id == null ? parentId : node.parent_id,
+                    depth: depth,
+                    hasChildren: !!(node.children && node.children.length),
+                    collapsed: isCollapsed,
+                    hidden: hidden
+                });
+                walk(node.children, depth + 1, node.id, hidden || isCollapsed);
+            });
+        };
+        walk(tree, 0, null, false);
+        return out;
+    };
+
+    window.PlaylistTree = {
+        STORAGE_KEY: 'iwebplayer.playlist_tree_collapsed',
+        nodes: [],
+        collapsed: new Set(),
+        _loaded: false,
+
+        restore: function() {
+            try {
+                const raw = localStorage.getItem(this.STORAGE_KEY);
+                const arr = raw ? JSON.parse(raw) : [];
+                this.collapsed = new Set((Array.isArray(arr) ? arr : []).map(Number).filter(Number.isFinite));
+            } catch (e) { this.collapsed = new Set(); }
+        },
+        persist: function() {
+            try { localStorage.setItem(this.STORAGE_KEY, JSON.stringify(Array.from(this.collapsed))); } catch (e) {}
+        },
+        // resolve 为 true 表示这是首次成功加载（调用方据此重绘一次）
+        ensureLoaded: async function(force) {
+            if (this._loaded && !force) return false;
+            this.restore();
+            const res = await fetch('/api/v1/playlists/tree');
+            if (!res.ok) throw new Error('歌单树请求失败');
+            const data = await res.json();
+            this.nodes = window.normalizePlaylistTree(data && data.tree, window.playlistMeta);
+            this._loaded = true;
+            return true;
+        },
+        isCollapsed: function(id) { return this.collapsed.has(Number(id)); },
+        toggle: function(id) {
+            id = Number(id);
+            if (this.collapsed.has(id)) this.collapsed.delete(id); else this.collapsed.add(id);
+            this.persist();
+            return this.collapsed.has(id);
+        },
+        infoByName: function(name) {
+            const all = window.flattenPlaylistTree(this.nodes, this.collapsed);
+            return all.find(n => n.name === name) || null;
+        },
+        // 下拉框顺序：按树的前序排列，折叠节点的后代直接不返回
+        orderKeys: function(keys) {
+            const flat = window.flattenPlaylistTree(this.nodes, this.collapsed);
+            const hiddenNames = new Set(flat.filter(n => n.hidden).map(n => n.name));
+            const map = new Map(flat.filter(n => !n.hidden).map((n, i) => [n.name, Object.assign({ order: i }, n)]));
+            const list = (keys || [])
+                .filter(k => map.has(k) || !hiddenNames.has(k))
+                .map(k => map.get(k) || {
+                    name: k, id: null, depth: 0, parent_id: null, hasChildren: false, collapsed: false, order: Infinity
+                });
+            list.sort((a, b) => (a.order - b.order) || String(a.name).localeCompare(String(b.name), 'zh-CN'));
+            return list;
+        },
+        // 父歌单下拉选项：含「移到根目录」，排除自身及全部后代（客户端先挡一层，服务端仍会兜底拦截循环）
+        parentOptions: function(excludeId) {
+            const flat = window.flattenPlaylistTree(this.nodes, new Set());
+            const excluded = new Set();
+            if (excludeId != null && excludeId !== '') {
+                const selfId = Number(excludeId);
+                excluded.add(selfId);
+                let changed = true;
+                while (changed) {
+                    changed = false;
+                    flat.forEach(n => {
+                        if (n.parent_id != null && excluded.has(Number(n.parent_id)) && !excluded.has(Number(n.id))) {
+                            excluded.add(Number(n.id)); changed = true;
+                        }
+                    });
+                }
+            }
+            return [{ id: null, name: '移到根目录', depth: 0 }].concat(
+                flat.filter(n => n.id != null && !excluded.has(Number(n.id)))
+                    .map(n => ({ id: n.id, name: n.name, depth: n.depth || 0 }))
+            );
+        },
+        fillParentOptions: function(selectEl, excludeId, selectedId) {
+            if (!selectEl) return;
+            selectEl.innerHTML = '';
+            this.parentOptions(excludeId).forEach(opt => {
+                const o = document.createElement('option');
+                const value = opt.id == null ? '' : String(opt.id);
+                o.value = value;
+                o.textContent = (opt.depth ? '　'.repeat(Math.min(opt.depth, 6)) + '↳ ' : '') + opt.name;
+                o.selected = value === String(selectedId == null ? '' : selectedId);
+                selectEl.appendChild(o);
+            });
+        },
+        parseParentId: function(value) {
+            if (value == null || value === '' || value === 'null') return null;
+            const n = Number(value);
+            return Number.isFinite(n) ? n : null;
+        }
+    };
+
+    function escapeShareHtml(text) {
+        return String(text == null ? '' : text)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    window.ShareLinks = {
+        buildUrl: function(token) {
+            return window.getServerBaseUrl() + '/api/v1/public/playlists/' + encodeURIComponent(token || '');
+        },
+        create: async function(playlistId, options) {
+            options = options || {};
+            const body = { scope: options.scope === 'read' ? 'read' : 'read_songs' };
+            if (options.expiresAt) body.expires_at = options.expiresAt;
+            const res = await fetch(`/api/v1/playlists/${playlistId}/shares`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            if (!res.ok) throw new Error('创建分享失败');
+            const data = await res.json();
+            const token = data && data.token ? data.token : (data && data.share && data.share.token);
+            return {
+                share: (data && data.share) || null,
+                token: token || '',
+                url: token ? window.ShareLinks.buildUrl(token) : ''
+            };
+        },
+        list: async function(playlistId) {
+            const res = await fetch(`/api/v1/playlists/${playlistId}/shares`);
+            if (!res.ok) throw new Error('获取分享列表失败');
+            const data = await res.json();
+            return {
+                shares: (data && Array.isArray(data.shares)) ? data.shares : [],
+                total: (data && data.total) || 0
+            };
+        },
+        revoke: async function(shareId) {
+            const res = await fetch(`/api/v1/shares/${shareId}`, { method: 'DELETE' });
+            if (!res.ok) throw new Error('撤销分享失败');
+            return true;
+        },
+        expiryToISO: function(days) {
+            if (!days || Number(days) <= 0) return undefined;
+            return new Date(Date.now() + Number(days) * 86400000).toISOString();
+        },
+        formatDate: function(iso) {
+            if (!iso) return '永久有效';
+            const d = new Date(iso);
+            if (isNaN(d.getTime())) return String(iso);
+            return d.toLocaleString('zh-CN', { hour12: false });
+        },
+        copy: async function(text) {
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(text);
+                    return true;
+                }
+            } catch (e) { /* 权限被拒时退回老办法 */ }
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
+                document.body.appendChild(ta);
+                ta.select();
+                const ok = document.execCommand ? document.execCommand('copy') : false;
+                document.body.removeChild(ta);
+                return !!ok;
+            } catch (e) { return false; }
+        },
+        open: async function(pl) {
+            const modal = document.getElementById('share-modal-backdrop');
+            if (!modal || !pl) return;
+            const nameEl = document.getElementById('share-playlist-name');
+            if (nameEl) nameEl.textContent = pl.name || '';
+            const urlInput = document.getElementById('share-new-url');
+            const resultWrap = document.getElementById('share-result-wrap');
+            if (urlInput) urlInput.value = '';
+            if (resultWrap) resultWrap.style.display = 'none';
+            modal.classList.add('show');
+            modal.setAttribute('aria-hidden', 'false');
+            document.body.style.overflow = 'hidden';
+
+            const renderList = async () => {
+                const ul = document.getElementById('share-list');
+                if (!ul) return;
+                ul.innerHTML = '<li style="padding: 12px; color: var(--text-sub);">加载中...</li>';
+                try {
+                    const data = await window.ShareLinks.list(pl.id);
+                    ul.innerHTML = '';
+                    if (!data.shares.length) {
+                        ul.innerHTML = '<li style="padding: 12px; color: var(--text-sub);">还没有分享链接</li>';
+                        return;
+                    }
+                    data.shares.forEach(s => {
+                        const li = document.createElement('li');
+                        li.style.cssText = 'padding: 10px 12px; border-bottom: 1px solid var(--border);';
+                        // token 只在创建时返回一次，这里只能展示 prefix 标识，不能伪造完整链接
+                        li.innerHTML = `
+                          <div style="font-size: 12px; word-break: break-all; color: var(--primary);">标识：${escapeShareHtml(s.prefix || s.id)}</div>
+                          <div style="font-size: 11px; color: var(--text-sub); margin-top: 4px;">
+                            ${escapeShareHtml(s.scope || 'read_songs')} · 浏览 ${s.view_count || 0} 次 · ${escapeShareHtml(window.ShareLinks.formatDate(s.expires_at))}
+                          </div>
+                          <div style="display: flex; gap: 8px; margin-top: 8px;">
+                            <button class="about-secondary share-revoke-btn" type="button" style="color: #ef4444;">撤销</button>
+                          </div>
+                        `;
+                        const revokeBtn = li.querySelector('.share-revoke-btn');
+                        if (revokeBtn) {
+                            revokeBtn.onclick = async () => {
+                                try {
+                                    await window.ShareLinks.revoke(s.id);
+                                    window.showToast('🗑️ 分享已撤销');
+                                    await renderList();
+                                } catch (e) { window.showToast('❌ 撤销失败'); }
+                            };
+                        }
+                        ul.appendChild(li);
+                    });
+                } catch (e) {
+                    ul.innerHTML = '<li style="padding: 12px; color: var(--text-sub);">加载失败</li>';
+                }
+            };
+
+            const createBtn = document.getElementById('share-create-btn');
+            if (createBtn) {
+                createBtn.onclick = async () => {
+                    const expirySel = document.getElementById('share-expiry-select');
+                    const days = expirySel && expirySel.value;
+                    window.showToast('⏳ 正在创建分享链接...');
+                    try {
+                        const result = await window.ShareLinks.create(pl.id, {
+                            scope: 'read_songs',
+                            expiresAt: window.ShareLinks.expiryToISO(days)
+                        });
+                        if (urlInput) urlInput.value = result.url;
+                        if (resultWrap) resultWrap.style.display = 'block';
+                        window.showToast('🎉 分享链接已生成');
+                        await renderList();
+                    } catch (e) { window.showToast('❌ 创建分享失败'); }
+                };
+            }
+            const copyBtn = document.getElementById('share-copy-btn');
+            if (copyBtn) {
+                copyBtn.onclick = async () => {
+                    const url = urlInput ? urlInput.value : '';
+                    if (!url) { window.showToast('请先创建分享链接'); return; }
+                    const ok = await window.ShareLinks.copy(url);
+                    window.showToast(ok ? '📋 链接已复制' : '❌ 复制失败，请手动复制');
+                };
+            }
+            await renderList();
         }
     };
 

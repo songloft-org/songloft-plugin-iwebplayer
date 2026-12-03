@@ -699,6 +699,23 @@
 
             this.elStartY = rect.top;
             this.listRect = document.getElementById('scroll-wrapper')?.getBoundingClientRect() || document.body.getBoundingClientRect();
+            this._cacheItemRects();
+        },
+
+        // 🌟 大列表优化：拖动期间缓存条目位置，避免每次 touchmove 都触发全量 reflow
+        _cacheItemRects: function() {
+            const list = document.getElementById('playlist');
+            if (!list) { this._itemRects = []; return; }
+            this._itemRects = Array.from(list.querySelectorAll('.song-item:not(.dragging-ghost):not(.drag-placeholder)'))
+                .map(el => {
+                    const rect = el.getBoundingClientRect();
+                    return { el: el, top: rect.top, mid: rect.top + rect.height / 2 };
+                });
+        },
+
+        _shiftItemRects: function(delta) {
+            if (!this._itemRects) return;
+            this._itemRects.forEach(item => { item.top += delta; item.mid += delta; });
         },
 
         onMove: function(e) {
@@ -729,6 +746,7 @@
                 const doScroll = () => {
                     if (!this.dragEl) return;
                     scrollContainer.scrollBy(0, speed);
+                    this._shiftItemRects(-speed); // 视口坐标随滚动反向平移
                     this.detectAndSwap(currentY);
                     this.scrollRaf = requestAnimationFrame(doScroll);
                 };
@@ -738,42 +756,50 @@
 
         detectAndSwap: function(clientY) {
             const list = document.getElementById('playlist');
-            const allItems = Array.from(list.querySelectorAll('.song-item:not(.dragging-ghost)'));
-            const items = allItems.filter(el => !el.classList.contains('drag-placeholder'));
-            let targetSibling = null;
+            if (!list || !this.placeholder) return;
+            const cached = this._itemRects || [];
 
-            for (let i = 0; i < items.length; i++) {
-                const item = items[i];
-                const rect = item.getBoundingClientRect();
-                const midPoint = rect.top + rect.height / 2;
-                if (clientY < midPoint) { targetSibling = item; break; }
+            // 缓存失效（列表被重绘）时重建一次
+            const liveCount = list.querySelectorAll('.song-item:not(.dragging-ghost):not(.drag-placeholder)').length;
+            if (cached.length !== liveCount) {
+                this._cacheItemRects();
             }
+
+            // 二分查找第一个中点落在手指下方的条目：O(log n)，大队列不再逐项读布局
+            let lo = 0, hi = this._itemRects.length;
+            while (lo < hi) {
+                const mid = (lo + hi) >> 1;
+                if (this._itemRects[mid].mid < clientY) lo = mid + 1;
+                else hi = mid;
+            }
+            const items = this._itemRects;
+            const targetSibling = lo < items.length ? items[lo].el : null;
 
             if (this.placeholder.nextElementSibling !== targetSibling) {
                 const oldRects = new Map();
-                allItems.forEach(item => oldRects.set(item, item.getBoundingClientRect().top));
+                items.forEach(item => oldRects.set(item.el, item.top));
 
                 if (targetSibling) list.insertBefore(this.placeholder, targetSibling);
                 else list.appendChild(this.placeholder);
 
-                allItems.forEach(item => {
-                    const oldTop = oldRects.get(item);
-                    if (oldTop !== undefined) {
-                        const newTop = item.getBoundingClientRect().top;
-                        const delta = oldTop - newTop;
-                        if (delta !== 0) {
-                            item.style.transition = 'none';
-                            item.style.transform = `translateY(${delta}px)`;
-                        }
+                items.forEach(item => {
+                    const oldTop = oldRects.get(item.el);
+                    if (oldTop === undefined) return;
+                    const newTop = item.el.getBoundingClientRect().top;
+                    const delta = oldTop - newTop;
+                    if (delta !== 0) {
+                        item.el.style.transition = 'none';
+                        item.el.style.transform = `translateY(${delta}px)`;
                     }
                 });
 
                 list.offsetHeight;
 
-                allItems.forEach(item => {
-                    item.style.transition = 'transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1)';
-                    item.style.transform = '';
+                items.forEach(item => {
+                    item.el.style.transition = 'transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1)';
+                    item.el.style.transform = '';
                 });
+                this._cacheItemRects();
             }
         },
 
@@ -814,6 +840,7 @@
                 this.placeholder.parentNode.replaceChild(this.dragEl, this.placeholder);
                 this.dragEl = null;
                 this.placeholder = null;
+                this._itemRects = [];
 
                 await this.submitMoveData(draggedSong.id, afterSongId);
             }, 200);
