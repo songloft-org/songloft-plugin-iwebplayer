@@ -881,7 +881,9 @@
 
                 if (!autoPlay) {
                     if(window.updatePlayButtonUI) window.updatePlayButtonUI(false);
+                    if (window.FadeController && window.FadeController.enabled()) audioEl.volume = window.FadeController.baseVolume(audioEl);
                 } else {
+                    if (window.FadeController) window.FadeController.fadeIn(audioEl);
                     const playPromise = audioEl.play();
                     if (playPromise !== undefined) playPromise.catch(error => {});
                 }
@@ -1196,6 +1198,7 @@
         // 3. 时间与进度更新
         audioEl.addEventListener('timeupdate', () => {
           if (!currentMedia(audioEl)) return;
+          if (window.ABRepeat && window.ABRepeat.check(audioEl)) return;
           if (!audioEl.duration || window.isDragging) return;
           const current = audioEl.currentTime;
           const duration = audioEl.duration;
@@ -1297,6 +1300,7 @@
           if (audioEl.src && audioEl.src !== window.location.href) {
               if (audioEl.paused) {
                   window.updatePlayButtonUI(true);
+                  if (window.FadeController) window.FadeController.fadeIn(audioEl);
                   audioEl.play();
               } else {
                   window.isPageBtnPause = true;
@@ -1363,10 +1367,20 @@
 
         window.playNextSong = playNextSong;
 
+        // 🌟 切歌淡出：仅在本地播放且浏览器允许改音量时生效
+        const withFadeOut = (next) => {
+            if (window.FadeController && window.FadeController.enabled() && !audioEl.paused && audioEl.src) {
+                window.FadeController.fadeOutThen(audioEl, window.FadeController.duration, next);
+            } else {
+                next();
+            }
+        };
+
         // 🌟 恢复原本的 ended 逻辑，不再强行清零
         audioEl.addEventListener('ended', () => {
+            if (window.ABRepeat && window.ABRepeat.check(audioEl)) return;
             document.body.classList.remove('is-audio-playing');
-            if (currentMedia(audioEl)) playNextSong(true);
+            if (currentMedia(audioEl)) withFadeOut(() => playNextSong(true));
         });
 
         btnNext.addEventListener('click', () => {
@@ -1377,11 +1391,11 @@
                         jumpToCrossPlaylist(nextPl, 0);
                         return;
                     }
-                } else if (window.preloadCache.index !== window.currentIndex) { window.playSong(window.preloadCache.index); return; }
+                } else if (window.preloadCache.index !== window.currentIndex) { withFadeOut(() => window.playSong(window.preloadCache.index)); return; }
             }
-            playNextSong(false);
+            withFadeOut(() => playNextSong(false));
         });
-        btnPrev.addEventListener('click', playPrevSong);
+        btnPrev.addEventListener('click', () => withFadeOut(playPrevSong));
 
         // 5. 音量控制
         btnVolume.addEventListener('click', (e) => {
