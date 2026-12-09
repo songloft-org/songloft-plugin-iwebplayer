@@ -75,7 +75,8 @@ function createPlayer(options = {}) {
     };
     ctx.window = ctx;
     vm.createContext(ctx);
-    for (const file of ['utils.js', 'player.js']) {
+    const scripts = ['utils.js', 'player.js'].concat(options.extraScripts || []);
+    for (const file of scripts) {
         vm.runInContext(fs.readFileSync(path.join(__dirname, '../../static', file), 'utf8'), ctx, { filename: file });
     }
     Object.assign(ctx, {
